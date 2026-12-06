@@ -1,0 +1,28 @@
+[package]
+name = "mavex-pkg"
+version = "0.1.0"
+edition = "2021"
+description = "The .mxa package format for MavexOS: pack, verify, sign, install (native and wasm32-wasip1)"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/MavexOS/mavex-pkg"
+
+[lib]
+name = "mxa"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mavex-pkg"
+path = "src/main.rs"
+
+[dependencies]
+blake3 = { version = "1", default-features = false, features = ["pure"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+getrandom = "0.2"
+ruzstd = "0.8"
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = true
