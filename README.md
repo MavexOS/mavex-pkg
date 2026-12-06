@@ -5,8 +5,8 @@ library (`mxa`) and a multicall binary `mavex-pkg` with two personalities. It bu
 packages on your machine) and for `wasm32-wasip1` (it runs inside MavexOS).
 
 - **`SPEC.md`**: the format (tar + zstd, `.MXAINFO` manifest, `.MXAHASH` BLAKE3 file table, ed25519 detached signatures, `.msr` recipes).
-- **`mxa`**: `pack`, `build recipe.msr`, `info`, `list`, `verify`, `unpack`, `id`, `keygen`, `sign`.
-- **`mpkg`**: `install`, `remove`, `list`, `info`, `files`, `check`, `trust` (database in `/var/lib/mxa/db`, keys in `/etc/mxa/trusted`).
+- **`mxa`**: `pack`, `build recipe.msr`, `index`, `info`, `list`, `verify`, `unpack`, `id`, `keygen`, `sign`.
+- **`mpkg`**: `install` (file, URL or repository name), `remove`, `list`, `info`, `files`, `check`, `trust`, `update`, `search`, `upgrade` (database in `/var/lib/mxa/db`, keys in `/etc/mxa/trusted`).
 
 ```
 mxa pack ./stage -o hello-1.0-wasm32.mxa     # ./stage holds .MXAINFO and the payload tree
@@ -20,7 +20,6 @@ dependencies, arch/ABI, file conflicts, signature policy) before anything is wri
 Set `MXA_ROOT=/some/dir` to run installs against a scratch root natively (that is how `cargo test` works).
 Compression is zstd "fastest" (the pure-Rust `ruzstd` encoder); decoding accepts any zstd frame.
 
-Limits in v1 are listed at the end of `SPEC.md`: no install scripts, no content-addressed dedupe, no repository
-download yet, permissions are recorded but not enforced.
+Limits in v1 are listed at the end of `SPEC.md`: no install scripts, no content-addressed dedupe, permissions are recorded but not enforced.
 
 Licence: MIT OR Apache-2.0.

@@ -1,6 +1,8 @@
 //! `.mxa` (MavexOS Archive): pack, parse, verify and sign. See SPEC.md.
 pub mod install;
 pub mod manifest;
+pub mod net;
+pub mod repo;
 pub mod tar;
 
 use manifest::Manifest;

@@ -22,6 +22,7 @@ fn make_pkg(dir: &PathBuf, name: &str, ver: &str, deps: &str, file: &str, body: 
     let src = dir.join(format!("src-{}-{}", name, ver));
     fs::create_dir_all(src.join("usr/bin")).unwrap();
     fs::write(src.join(".MXAINFO"), format!("format = 1\nname = {name}\nversion = {ver}\narch = wasm32\nabi = 1\ndescription = test pkg\ndepends = {deps}\nperms = network\n")).unwrap();
+    fs::create_dir_all(src.join(file).parent().unwrap()).unwrap();
     fs::write(src.join(file), body).unwrap();
     let out = dir.join(format!("{name}-{ver}-wasm32.mxa"));
     let o = Command::new(bin()).args(["mxa", "pack", src.to_str().unwrap(), "-o", out.to_str().unwrap()]).output().unwrap();
@@ -120,4 +121,67 @@ fn recipe_build() {
     assert!(out.exists());
     let (_, l) = run(&d, "mxa", &["list", out.to_str().unwrap()]);
     assert!(l.contains("usr/bin/hello"), "{l}");
+}
+
+#[test]
+fn repository_index_update_search_install_upgrade() {
+    let d = tmp("repo");
+    let root = d.join("root");
+    let repo = d.join("repo");
+    fs::create_dir_all(root.join("etc/mxa")).unwrap();
+    fs::create_dir_all(&repo).unwrap();
+    let mk = |name: &str, ver: &str, deps: &str, file: &str| {
+        let p = make_pkg(&d, name, ver, deps, file, &format!("{name}-{ver}"));
+        fs::copy(&p, repo.join(format!("{name}-{ver}-wasm32.mxa"))).unwrap();
+    };
+    mk("libfoo", "1.0", "", "usr/lib/libfoo");
+    mk("app", "1.0", "libfoo >= 1.0", "usr/bin/app");
+    let index = |extra: &[&str]| {
+        let mut a = vec!["mxa", "index", repo.to_str().unwrap(), "--name", "main"];
+        a.extend_from_slice(extra);
+        let o = Command::new(bin()).args(&a).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    };
+    index(&[]);
+    // no repos configured yet
+    let (ok, out) = run(&root, "mpkg", &["update"]);
+    assert!(!ok && out.contains("no repositories configured"), "{out}");
+    fs::write(root.join("etc/mxa/repos.list"), format!("# test\nmain = file://{}\n", repo.display())).unwrap();
+    let (ok, out) = run(&root, "mpkg", &["update"]);
+    assert!(ok && out.contains("main: 2 packages (unsigned index)"), "{out}");
+    let (_, out) = run(&root, "mpkg", &["search", "app"]);
+    assert!(out.contains("app 1.0 (main)"), "{out}");
+    // installing by name pulls the dependency first
+    let (ok, out) = run(&root, "mpkg", &["install", "app"]);
+    assert!(ok && out.contains("will install: libfoo-1.0 app-1.0"), "{out}");
+    assert!(root.join("usr/lib/libfoo").exists() && root.join("usr/bin/app").exists());
+    // publish a newer app, update, upgrade
+    mk("app", "1.2", "libfoo >= 1.0", "usr/bin/app");
+    index(&[]);
+    assert!(run(&root, "mpkg", &["update"]).0);
+    let (ok, out) = run(&root, "mpkg", &["upgrade"]);
+    assert!(ok && out.contains("app 1.0 -> 1.2") && out.contains("1 package(s) upgraded"), "{out}");
+    assert!(run(&root, "mpkg", &["info", "app"]).1.contains("version = 1.2"));
+    // a package tampered with after indexing must be refused
+    mk("evil", "1.0", "", "usr/bin/evil");
+    index(&[]);
+    assert!(run(&root, "mpkg", &["update"]).0);
+    let mut b = fs::read(repo.join("evil-1.0-wasm32.mxa")).unwrap();
+    let n = b.len();
+    b[n - 3] ^= 1;
+    fs::write(repo.join("evil-1.0-wasm32.mxa"), b).unwrap();
+    let (ok, out) = run(&root, "mpkg", &["install", "evil"]);
+    assert!(!ok && out.contains("does not match the index hash"), "{out}");
+    // unknown package
+    let (ok, out) = run(&root, "mpkg", &["install", "nosuch"]);
+    assert!(!ok && out.contains("no package provides"), "{out}");
+    // a signed index must be verified: untrusted key refused, trusted accepted
+    let k = d.join("repokey");
+    assert!(Command::new(bin()).args(["mxa", "keygen", k.to_str().unwrap()]).status().unwrap().success());
+    assert!(Command::new(bin()).args(["mxa", "sign", repo.join("index.json").to_str().unwrap(), "--key", &format!("{}.key", k.display())]).status().unwrap().success());
+    let (ok, out) = run(&root, "mpkg", &["update"]);
+    assert!(!ok && out.contains("untrusted key"), "{out}");
+    assert!(run(&root, "mpkg", &["trust", &format!("{}.pub", k.display())]).0);
+    let (ok, out) = run(&root, "mpkg", &["update"]);
+    assert!(ok && out.contains("signed index"), "{out}");
 }

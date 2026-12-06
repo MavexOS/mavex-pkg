@@ -65,6 +65,23 @@ Key/value file with the manifest keys above plus repeatable `build =` and `insta
 `sh -c` in the recipe's directory; `$PKGDIR` is the staging root, `$SRCDIR` the recipe directory).
 `mxa build foo.msr` runs them and packs the result. Native only (it needs a shell and toolchain).
 
+## Repositories and `index.json`
+A repository is a directory (served over HTTP(S), or `file://`/a plain path for offline mirrors) holding `.mxa`
+files, optional `.sig` files and an `index.json` made by `mxa index <dir>`:
+
+    {"format": 1, "name": "main", "packages": [
+      {"name": "app", "version": "1.2", "arch": "wasm32", "abi": 1, "description": "...",
+       "depends": ["libfoo >= 1.0"], "provides": [], "file": "app-1.2-wasm32.mxa",
+       "id": "<blake3 of the .mxa>", "size": 1234, "sig": "app-1.2-wasm32.mxa.sig"}]}
+
+`/etc/mxa/repos.list` has one `name = base-url` per line. `mpkg update` downloads each `<base>/index.json` into
+`/var/lib/mxa/repos/`. If `<base>/index.json.sig` exists it must verify against a trusted key (an unsigned
+index is accepted but reported). `mpkg install name` resolves dependencies from the cached indexes
+(newest usable version, dependencies first), downloads each file, refuses it unless its BLAKE3 equals the
+index `id`, and then applies the normal install checks including the signature policy. `mpkg search`
+and `mpkg upgrade` use the same cache. A signed index cannot make an unsigned package acceptable when
+`require-signature = true`.
+
 ## Not in v1 (on purpose)
 Install/remove scripts, a content-addressed store with dedupe (installs unpack to their final paths),
-repository index and download (`index.json`, later), permission enforcement, bundles.
+reverse-dependency upgrades and version pinning, permission enforcement, bundles.
