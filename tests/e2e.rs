@@ -185,3 +185,23 @@ fn repository_index_update_search_install_upgrade() {
     let (ok, out) = run(&root, "mpkg", &["update"]);
     assert!(ok && out.contains("signed index"), "{out}");
 }
+
+#[test]
+fn help_and_version_flags() {
+    for tool in ["mxa", "mpkg"] {
+        for flag in ["--help", "-h"] {
+            let o = Command::new(bin()).args([tool, flag]).output().unwrap();
+            let out = String::from_utf8_lossy(&o.stdout);
+            assert!(o.status.success() && out.contains(&format!("Usage: {tool} <command>")) && out.contains("--version"), "{tool} {flag}: {out}");
+        }
+        for flag in ["--version", "-v"] {
+            let o = Command::new(bin()).args([tool, flag]).output().unwrap();
+            let out = String::from_utf8_lossy(&o.stdout);
+            assert!(o.status.success() && out.starts_with(&format!("{tool} (mavex-pkg ")) && out.lines().count() == 1, "{tool} {flag}: {out}");
+        }
+        // a command followed by -h shows help too, and an unknown command points at --help
+        assert!(Command::new(bin()).args([tool, "list", "-h"]).output().unwrap().status.success());
+        let o = Command::new(bin()).args([tool, "bogus"]).output().unwrap();
+        assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("--help"));
+    }
+}

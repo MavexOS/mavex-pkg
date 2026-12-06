@@ -8,6 +8,16 @@ use std::fs;
 use std::path::Path;
 use std::process::exit;
 
+/// println! that exits quietly when the reader goes away (e.g. `mpkg list | head`).
+macro_rules! outln {
+    ($($a:tt)*) => {{
+        use std::io::Write;
+        if writeln!(std::io::stdout(), $($a)*).is_err() {
+            exit(0);
+        }
+    }};
+}
+
 fn die(m: &str) -> ! {
     eprintln!("{}", m);
     exit(1)
@@ -24,9 +34,19 @@ fn main() {
         which = args.remove(1);
     }
     let rest = &args[1..];
+    // -h/--help and -v/--version are handled before anything else, as the first word or after a command
+    let wants = |names: [&str; 2]| rest.iter().take(2).any(|a| names.contains(&a.as_str())) || rest.iter().any(|a| a == names[0]);
+    if wants(["-h", "--help"]) {
+        outln!("{}", if which == "mxa" { mxa_help() } else { mpkg_help() });
+        return;
+    }
+    if wants(["-v", "--version"]) {
+        outln!("{}", version_line(&which));
+        return;
+    }
     let r = if which == "mxa" { mxa_main(rest) } else { mpkg_main(rest) };
     if let Err(e) = r {
-        die(&format!("{}: {}", which, e));
+        die(&format!("{}: {}\n(try `{} --help`)", which, e, which));
     }
 }
 
@@ -58,6 +78,20 @@ fn sig_for(pkg: &str, args: &[String]) -> Option<String> {
     fs::read_to_string(p).ok()
 }
 
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn version_line(tool: &str) -> String {
+    format!("{} (mavex-pkg {}), .mxa format 1, ABI {}", tool, VERSION, mxa::ABI)
+}
+
+fn mxa_help() -> String {
+    format!("{}\nBuild, inspect and sign .mxa packages for MavexOS.\n\nUsage: mxa <command> [options]\n\nCommands:\n  pack <dir> [-o file]          pack <dir> (holding .MXAINFO and the payload tree) into an .mxa\n  build <recipe.msr>            run a source recipe and pack the result (native only)\n  index <dir> [--name n] [-o f] write index.json for every .mxa in <dir> (repository index)\n  info <file>                   show a package's manifest\n  list <file>                   list a package's files\n  verify <file> [--sig f]       check structure, every BLAKE3 hash and the signature\n  unpack <file> <dest>          extract the payload into <dest>\n  id <file>                     print the package id (BLAKE3 of the file)\n  keygen <name>                 create <name>.key (secret) and <name>.pub\n  sign <file> --key <name>.key  write <file>.sig (works for packages and index.json)\n\nOptions:\n  -h, --help                    show this help\n  -v, --version                 show the version\n\nFormat: SPEC.md in https://github.com/MavexOS/mavex-pkg", version_line("mxa"))
+}
+
+fn mpkg_help() -> String {
+    format!("{}\nInstall and manage .mxa packages on this system.\n\nUsage: mpkg <command> [options]\n\nCommands:\n  install <name|file.mxa|url>...  install from a repository, a file or a URL (add --force to override conflicts)\n  remove <name> [--force]         remove a package (files you modified are kept)\n  list                            list installed packages\n  info <name>                     show an installed package's manifest\n  files <name>                    list an installed package's files\n  check [name]                    compare installed files with their recorded hashes\n  trust <key.pub>                 trust a signing key\n  update                          download repository indexes (/etc/mxa/repos.list)\n  search <term>                   search the cached indexes\n  upgrade                         install newer versions of installed packages\n\nOptions:\n  --sig <file>                    signature file for a local package (default <file>.sig)\n  -h, --help                      show this help\n  -v, --version                   show the version\n\nFiles: /var/lib/mxa/db, /etc/mxa/trusted/*.pub, /etc/mxa/mxa.conf, /etc/mxa/repos.list", version_line("mpkg"))
+}
+
 fn mxa_usage() -> String {
     "usage: mxa pack <dir> [-o file] | build <recipe.msr> | info <file> | list <file> | verify <file> [--sig f] | unpack <file> <dest> | id <file> | index <dir> [--name n] [-o index.json] | keygen <name> | sign <file> --key <name>.key".into()
 }
@@ -71,7 +105,7 @@ fn mxa_main(args: &[String]) -> Result<(), String> {
             let dir = pos.first().ok_or("pack needs a directory (holding a .MXAINFO manifest)")?;
             let m = Manifest::parse(&fs::read_to_string(Path::new(dir.as_str()).join(".MXAINFO")).map_err(|e| format!("{}/.MXAINFO: {}", dir, e))?)?;
             let out = pack_dir(&m, Path::new(dir.as_str()), flag(a, "-o"))?;
-            println!("{}", out);
+            outln!("{}", out);
             Ok(())
         }
         "build" => build(pos.first().ok_or("build needs a recipe.msr")?),
@@ -80,27 +114,27 @@ fn mxa_main(args: &[String]) -> Result<(), String> {
             let bytes = read(f)?;
             let pkg = Package::open(&bytes)?;
             match cmd {
-                "id" => println!("{}", pkg.id),
+                "id" => outln!("{}", pkg.id),
                 "info" => {
                     print!("{}", pkg.info_text);
-                    println!("package-id = {}", pkg.id);
-                    println!("files = {}", pkg.files.len());
-                    println!("size = {}", pkg.files.iter().map(|f| f.size).sum::<u64>());
+                    outln!("package-id = {}", pkg.id);
+                    outln!("files = {}", pkg.files.len());
+                    outln!("size = {}", pkg.files.iter().map(|f| f.size).sum::<u64>());
                 }
                 "list" => {
                     for f in &pkg.files {
-                        println!("{} {:>4o} {:>8} {}", f.kind, f.mode, f.size, f.path);
+                        outln!("{} {:>4o} {:>8} {}", f.kind, f.mode, f.size, f.path);
                     }
                 }
                 _ => {
-                    println!("structure ok: {} entries, every BLAKE3 hash matches", pkg.files.len());
+                    outln!("structure ok: {} entries, every BLAKE3 hash matches", pkg.files.len());
                     match sig_for(f, a) {
                         Some(t) => {
                             let k = mxa::verify_sig(&bytes, &t)?;
                             let trusted = install::trusted_keys().contains(&k);
-                            println!("signature ok, key {} ({})", k, if trusted { "trusted" } else { "NOT in /etc/mxa/trusted" });
+                            outln!("signature ok, key {} ({})", k, if trusted { "trusted" } else { "NOT in /etc/mxa/trusted" });
                         }
-                        None => println!("no signature file"),
+                        None => outln!("no signature file"),
                     }
                 }
             }
@@ -127,7 +161,7 @@ fn mxa_main(args: &[String]) -> Result<(), String> {
             let text = repo::build_index(dir, &flag(a, "--name").unwrap_or_else(|| "main".into()))?;
             let out = flag(a, "-o").unwrap_or_else(|| format!("{}/index.json", dir));
             fs::write(&out, text).map_err(|e| format!("{}: {}", out, e))?;
-            println!("wrote {} (sign it with `mxa sign {} --key k.key` to publish a signed index)", out, out);
+            outln!("wrote {} (sign it with `mxa sign {} --key k.key` to publish a signed index)", out, out);
             Ok(())
         }
         "keygen" => {
@@ -135,7 +169,7 @@ fn mxa_main(args: &[String]) -> Result<(), String> {
             let k = mxa::generate_key()?;
             fs::write(format!("{}.key", n), mxa::hex(&k.to_bytes()) + "\n").map_err(|e| e.to_string())?;
             fs::write(format!("{}.pub", n), mxa::hex(k.verifying_key().as_bytes()) + "\n").map_err(|e| e.to_string())?;
-            println!("wrote {n}.key (secret, keep it private) and {n}.pub (give this out)");
+            outln!("wrote {n}.key (secret, keep it private) and {n}.pub (give this out)");
             Ok(())
         }
         "sign" => {
@@ -143,7 +177,7 @@ fn mxa_main(args: &[String]) -> Result<(), String> {
             let k = mxa::parse_signing_key(&fs::read_to_string(flag(a, "--key").ok_or("sign needs --key <file>")?).map_err(|e| e.to_string())?)?;
             let t = mxa::sign(&read(f)?, &k)?;
             fs::write(format!("{}.sig", f), t).map_err(|e| e.to_string())?;
-            println!("wrote {}.sig", f);
+            outln!("wrote {}.sig", f);
             Ok(())
         }
         _ => Err(mxa_usage()),
@@ -222,7 +256,7 @@ fn build(recipe: &str) -> Result<(), String> {
     let out = srcdir.join(m.file_name());
     let path = pack_dir(&m, &pkgdir, Some(out.to_string_lossy().into_owned()))?;
     let _ = fs::remove_dir_all(&pkgdir);
-    println!("{}", path);
+    outln!("{}", path);
     Ok(())
 }
 
@@ -251,7 +285,7 @@ fn mpkg_main(args: &[String]) -> Result<(), String> {
                         (read(f)?, sig_for(f, a))
                     };
                     let msg = install::install(&bytes, &Opts { force, sig_text: sig.clone() })?;
-                    println!("installed {}{}", msg, if sig.is_some() { " [signed]" } else { " [unsigned]" });
+                    outln!("installed {}{}", msg, if sig.is_some() { " [signed]" } else { " [unsigned]" });
                 } else {
                     install_from_repos(f, force)?;
                 }
@@ -260,7 +294,7 @@ fn mpkg_main(args: &[String]) -> Result<(), String> {
         }
         "update" => {
             for l in repo::update()? {
-                println!("{}", l);
+                outln!("{}", l);
             }
             Ok(())
         }
@@ -268,11 +302,11 @@ fn mpkg_main(args: &[String]) -> Result<(), String> {
             let t = pos.first().map(|s| s.as_str()).unwrap_or("");
             let r = repo::search(t);
             if r.is_empty() {
-                println!("no matching packages (have you run `mpkg update`?)");
+                outln!("no matching packages (have you run `mpkg update`?)");
             }
             for e in r {
                 let inst = install::load(&e.name).map(|i| format!(" [installed {}]", i.manifest.version)).unwrap_or_default();
-                println!("{} {} ({}){} - {}", e.name, e.version, e.repo, inst, e.description);
+                outln!("{} {} ({}){} - {}", e.name, e.version, e.repo, inst, e.description);
             }
             Ok(())
         }
@@ -283,26 +317,26 @@ fn mpkg_main(args: &[String]) -> Result<(), String> {
                 let newer = all.iter().filter(|e| e.name == i.manifest.name && (e.arch == "any" || e.arch == install::host_arch()) && mxa::manifest::vercmp(&e.version, &i.manifest.version) == std::cmp::Ordering::Greater).max_by(|x, y| mxa::manifest::vercmp(&x.version, &y.version));
                 if let Some(e) = newer {
                     let (bytes, sig) = repo::download(e)?;
-                    println!("upgrading {} {} -> {}", e.name, i.manifest.version, e.version);
+                    outln!("upgrading {} {} -> {}", e.name, i.manifest.version, e.version);
                     install::install(&bytes, &Opts { force, sig_text: sig })?;
                     n += 1;
                 }
             }
-            println!("{} package(s) upgraded", n);
+            outln!("{} package(s) upgraded", n);
             Ok(())
         }
         "remove" => {
             let n = pos.first().ok_or("remove needs a package name")?;
             let (gone, kept) = install::remove(n, force)?;
-            println!("removed {} ({} files)", n, gone);
+            outln!("removed {} ({} files)", n, gone);
             for k in kept {
-                println!("kept modified file /{}", k);
+                outln!("kept modified file /{}", k);
             }
             Ok(())
         }
         "list" => {
             for i in install::list_installed() {
-                println!("{} {}{}", i.manifest.name, i.manifest.version, if i.manifest.description.is_empty() { String::new() } else { format!(" - {}", i.manifest.description) });
+                outln!("{} {}{}", i.manifest.name, i.manifest.version, if i.manifest.description.is_empty() { String::new() } else { format!(" - {}", i.manifest.description) });
             }
             Ok(())
         }
@@ -310,16 +344,16 @@ fn mpkg_main(args: &[String]) -> Result<(), String> {
             let n = pos.first().ok_or("info needs a package name")?;
             let i = install::load(n).ok_or_else(|| format!("package {} is not installed", n))?;
             print!("{}", i.manifest.to_text());
-            println!("package-id = {}\nfiles = {}", i.package_id, i.files.len());
+            outln!("package-id = {}\nfiles = {}", i.package_id, i.files.len());
             if let Some(s) = i.signer {
-                println!("signer = {}", s);
+                outln!("signer = {}", s);
             }
             Ok(())
         }
         "files" => {
             let n = pos.first().ok_or("files needs a package name")?;
             for f in install::load(n).ok_or_else(|| format!("package {} is not installed", n))?.files {
-                println!("/{}", f.path);
+                outln!("/{}", f.path);
             }
             Ok(())
         }
@@ -331,12 +365,12 @@ fn mpkg_main(args: &[String]) -> Result<(), String> {
             let mut bad = 0;
             for n in names {
                 for p in install::check(&n)? {
-                    println!("{}: {}", n, p);
+                    outln!("{}: {}", n, p);
                     bad += 1;
                 }
             }
             if bad == 0 {
-                println!("all installed files match their recorded hashes");
+                outln!("all installed files match their recorded hashes");
                 Ok(())
             } else {
                 Err(format!("{} problem(s)", bad))
@@ -351,7 +385,7 @@ fn mpkg_main(args: &[String]) -> Result<(), String> {
             let d = install::trusted_dir();
             fs::create_dir_all(&d).map_err(|e| format!("{}: {}", d.display(), e))?;
             fs::write(d.join(format!("{}.pub", &blake3_hex(key.as_bytes())[..16])), key + "\n").map_err(|e| e.to_string())?;
-            println!("key trusted");
+            outln!("key trusted");
             Ok(())
         }
         _ => Err(mpkg_usage()),
@@ -366,14 +400,14 @@ fn install_from_repos(name: &str, force: bool) -> Result<(), String> {
     let dep = Dep::parse(name)?;
     let plan = repo::resolve(&dep, &all, &install::list_installed())?;
     if plan.is_empty() {
-        println!("{} is already installed", name);
+        outln!("{} is already installed", name);
         return Ok(());
     }
-    println!("will install: {}", plan.iter().map(|e| format!("{}-{}", e.name, e.version)).collect::<Vec<_>>().join(" "));
+    outln!("will install: {}", plan.iter().map(|e| format!("{}-{}", e.name, e.version)).collect::<Vec<_>>().join(" "));
     for e in &plan {
         let (bytes, sig) = repo::download(e)?;
         let msg = install::install(&bytes, &Opts { force, sig_text: sig.clone() })?;
-        println!("installed {}{} from {}", msg, if sig.is_some() { " [signed]" } else { " [unsigned]" }, e.repo);
+        outln!("installed {}{} from {}", msg, if sig.is_some() { " [signed]" } else { " [unsigned]" }, e.repo);
     }
     Ok(())
 }
