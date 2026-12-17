@@ -27,23 +27,38 @@ fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
 }
 fn list(v: &Value, k: &str) -> Vec<String> {
-    v.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|y| y.as_str().map(String::from)).collect()).unwrap_or_default()
+    v.get(k)
+        .and_then(|x| x.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|y| y.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn parse_index(text: &str, repo: &str, base: &str) -> Result<Vec<Entry>> {
-    let v: Value = serde_json::from_str(text).map_err(|e| format!("index is not valid JSON: {}", e))?;
+    let v: Value =
+        serde_json::from_str(text).map_err(|e| format!("index is not valid JSON: {}", e))?;
     if v.get("format").and_then(|x| x.as_u64()) != Some(1) {
         return Err("unsupported index format (need \"format\": 1)".into());
     }
     let mut out = Vec::new();
-    for p in v.get("packages").and_then(|x| x.as_array()).ok_or("index has no packages list")? {
+    for p in v
+        .get("packages")
+        .and_then(|x| x.as_array())
+        .ok_or("index has no packages list")?
+    {
         let e = Entry {
             name: s(p, "name"),
             version: s(p, "version"),
             arch: s(p, "arch"),
             abi: p.get("abi").and_then(|x| x.as_u64()).unwrap_or(1) as u32,
             description: s(p, "description"),
-            depends: list(p, "depends").iter().map(|d| Dep::parse(d)).collect::<Result<_>>()?,
+            depends: list(p, "depends")
+                .iter()
+                .map(|d| Dep::parse(d))
+                .collect::<Result<_>>()?,
             provides: list(p, "provides"),
             file: s(p, "file"),
             id: s(p, "id"),
@@ -52,7 +67,12 @@ pub fn parse_index(text: &str, repo: &str, base: &str) -> Result<Vec<Entry>> {
             repo: repo.into(),
             base: base.into(),
         };
-        if !crate::manifest::valid_name(&e.name) || e.version.is_empty() || e.file.is_empty() || e.file.contains("..") || e.id.len() != 64 {
+        if !crate::manifest::valid_name(&e.name)
+            || e.version.is_empty()
+            || e.file.is_empty()
+            || e.file.contains("..")
+            || e.id.len() != 64
+        {
             return Err(format!("bad index entry for '{}'", e.name));
         }
         out.push(e);
@@ -66,14 +86,24 @@ fn esc(x: &str) -> String {
 
 /// Builds `index.json` text from every `.mxa` file in a directory.
 pub fn build_index(dir: &str, name: &str) -> Result<String> {
-    let mut files: Vec<_> = fs::read_dir(dir).map_err(|e| format!("{}: {}", dir, e))?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".mxa")).collect();
+    let mut files: Vec<_> = fs::read_dir(dir)
+        .map_err(|e| format!("{}: {}", dir, e))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".mxa"))
+        .collect();
     files.sort();
     let mut items = Vec::new();
     for f in files {
         let bytes = fs::read(format!("{}/{}", dir, f)).map_err(|e| format!("{}: {}", f, e))?;
         let pkg = crate::Package::open(&bytes).map_err(|e| format!("{}: {}", f, e))?;
         let m: &Manifest = &pkg.manifest;
-        let arr = |v: Vec<String>| format!("[{}]", v.iter().map(|x| esc(x)).collect::<Vec<_>>().join(", "));
+        let arr = |v: Vec<String>| {
+            format!(
+                "[{}]",
+                v.iter().map(|x| esc(x)).collect::<Vec<_>>().join(", ")
+            )
+        };
         let mut o = format!(
             "    {{\"name\": {}, \"version\": {}, \"arch\": {}, \"abi\": {}, \"description\": {}, \"depends\": {}, \"provides\": {}, \"file\": {}, \"id\": {}, \"size\": {}",
             esc(&m.name), esc(&m.version), esc(&m.arch), m.abi, esc(&m.description),
@@ -85,21 +115,30 @@ pub fn build_index(dir: &str, name: &str) -> Result<String> {
         o.push('}');
         items.push(o);
     }
-    Ok(format!("{{\n  \"format\": 1,\n  \"name\": {},\n  \"packages\": [\n{}\n  ]\n}}\n", esc(name), items.join(",\n")))
+    Ok(format!(
+        "{{\n  \"format\": 1,\n  \"name\": {},\n  \"packages\": [\n{}\n  ]\n}}\n",
+        esc(name),
+        items.join(",\n")
+    ))
 }
 
 // ---- configuration and cache ----
 
 pub fn repos_conf() -> Vec<(String, String)> {
-    fs::read_to_string(install::on_root("etc/mxa/repos.list")).unwrap_or_default().lines().filter_map(|l| {
-        let l = l.trim();
-        if l.is_empty() || l.starts_with('#') {
-            return None;
-        }
-        let (n, u) = l.split_once('=')?;
-        let n = n.trim();
-        crate::manifest::valid_name(n).then(|| (n.to_string(), u.trim().trim_end_matches('/').to_string()))
-    }).collect()
+    fs::read_to_string(install::on_root("etc/mxa/repos.list"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            if l.is_empty() || l.starts_with('#') {
+                return None;
+            }
+            let (n, u) = l.split_once('=')?;
+            let n = n.trim();
+            crate::manifest::valid_name(n)
+                .then(|| (n.to_string(), u.trim().trim_end_matches('/').to_string()))
+        })
+        .collect()
 }
 
 fn cache_path(repo: &str) -> std::path::PathBuf {
@@ -114,11 +153,14 @@ pub fn update() -> Result<Vec<String>> {
     }
     let mut report = Vec::new();
     for (name, base) in repos {
-        let idx = crate::net::get(&format!("{}/index.json", base)).map_err(|e| format!("{}: {}", name, e))?;
-        let text = String::from_utf8(idx.clone()).map_err(|_| format!("{}: index is not UTF-8", name))?;
+        let idx = crate::net::get(&format!("{}/index.json", base))
+            .map_err(|e| format!("{}: {}", name, e))?;
+        let text =
+            String::from_utf8(idx.clone()).map_err(|_| format!("{}: index is not UTF-8", name))?;
         let note = match crate::net::get(&format!("{}/index.json.sig", base)) {
             Ok(sig) => {
-                let k = crate::verify_sig(&idx, &String::from_utf8_lossy(&sig)).map_err(|e| format!("{}: index signature: {}", name, e))?;
+                let k = crate::verify_sig(&idx, &String::from_utf8_lossy(&sig))
+                    .map_err(|e| format!("{}: index signature: {}", name, e))?;
                 if !install::trusted_keys().contains(&k) {
                     return Err(format!("{}: index signed by untrusted key {}", name, k));
                 }
@@ -169,7 +211,17 @@ pub fn search(term: &str) -> Vec<Entry> {
 }
 
 fn newest<'a>(all: &'a [Entry], dep: &Dep) -> Option<&'a Entry> {
-    all.iter().filter(|e| usable(e) && ((e.name == dep.name && dep.satisfied_by(&e.version)) || (dep.op.is_none() && e.provides.contains(&dep.name)))).max_by(|a, b| (a.name == dep.name).cmp(&(b.name == dep.name)).then(vercmp(&a.version, &b.version)))
+    all.iter()
+        .filter(|e| {
+            usable(e)
+                && ((e.name == dep.name && dep.satisfied_by(&e.version))
+                    || (dep.op.is_none() && e.provides.contains(&dep.name)))
+        })
+        .max_by(|a, b| {
+            (a.name == dep.name)
+                .cmp(&(b.name == dep.name))
+                .then(vercmp(&a.version, &b.version))
+        })
 }
 
 /// Resolves `want` plus everything it needs into install order (dependencies first), skipping what is already
@@ -177,12 +229,23 @@ fn newest<'a>(all: &'a [Entry], dep: &Dep) -> Option<&'a Entry> {
 pub fn resolve(want: &Dep, all: &[Entry], installed: &[Installed]) -> Result<Vec<Entry>> {
     let mut order: Vec<Entry> = Vec::new();
     let mut stack: Vec<String> = Vec::new();
-    fn visit(d: &Dep, all: &[Entry], inst: &[Installed], order: &mut Vec<Entry>, stack: &mut Vec<String>, top: bool) -> Result<()> {
-        let have = inst.iter().any(|i| (i.manifest.name == d.name && d.satisfied_by(&i.manifest.version)) || (d.op.is_none() && i.manifest.provides.contains(&d.name)));
+    fn visit(
+        d: &Dep,
+        all: &[Entry],
+        inst: &[Installed],
+        order: &mut Vec<Entry>,
+        stack: &mut Vec<String>,
+        top: bool,
+    ) -> Result<()> {
+        let have = inst.iter().any(|i| {
+            (i.manifest.name == d.name && d.satisfied_by(&i.manifest.version))
+                || (d.op.is_none() && i.manifest.provides.contains(&d.name))
+        });
         if have && !top {
             return Ok(());
         }
-        let e = newest(all, d).ok_or_else(|| format!("no package provides {} (try `mpkg update`)", d.show()))?;
+        let e = newest(all, d)
+            .ok_or_else(|| format!("no package provides {} (try `mpkg update`)", d.show()))?;
         if order.iter().any(|o| o.name == e.name) {
             return Ok(());
         }
@@ -206,10 +269,16 @@ pub fn download(e: &Entry) -> Result<(Vec<u8>, Option<String>)> {
     let bytes = crate::net::get(&format!("{}/{}", e.base, e.file))?;
     let id = crate::blake3_hex(&bytes);
     if id != e.id {
-        return Err(format!("{}: downloaded file does not match the index hash (got {}, index says {})", e.file, id, e.id));
+        return Err(format!(
+            "{}: downloaded file does not match the index hash (got {}, index says {})",
+            e.file, id, e.id
+        ));
     }
     let sig = match &e.sig {
-        Some(s) => Some(String::from_utf8(crate::net::get(&format!("{}/{}", e.base, s))?).map_err(|_| "signature is not UTF-8")?),
+        Some(s) => Some(
+            String::from_utf8(crate::net::get(&format!("{}/{}", e.base, s))?)
+                .map_err(|_| "signature is not UTF-8")?,
+        ),
         None => None,
     };
     Ok((bytes, sig))

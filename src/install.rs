@@ -41,7 +41,8 @@ pub fn set_mode(path: &Path, mode: u32) -> Result<()> {
     #[cfg(all(unix, not(target_os = "wasi")))]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(|e| format!("chmod {}: {}", path.display(), e))?;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+            .map_err(|e| format!("chmod {}: {}", path.display(), e))?;
     }
     #[cfg(not(any(unix, target_os = "wasi")))]
     let _ = (path, mode);
@@ -54,17 +55,30 @@ fn make_symlink(target: &str, link: &Path) -> Result<()> {
         // MavexOS advertises only "/" (fd 3) as a preopen, so link paths are given relative to it.
         #[link(wasm_import_module = "wasi_snapshot_preview1")]
         extern "C" {
-            fn path_symlink(old: *const u8, old_n: usize, fd: u32, new: *const u8, new_n: usize) -> u16;
+            fn path_symlink(
+                old: *const u8,
+                old_n: usize,
+                fd: u32,
+                new: *const u8,
+                new_n: usize,
+            ) -> u16;
         }
         let l = link.to_string_lossy();
         let rel = l.trim_start_matches('/');
         let e = unsafe { path_symlink(target.as_ptr(), target.len(), 3, rel.as_ptr(), rel.len()) };
-        if e == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(e as i32)) }
+        if e == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::from_raw_os_error(e as i32))
+        }
     };
     #[cfg(all(unix, not(target_os = "wasi")))]
     let r = std::os::unix::fs::symlink(target, link);
     #[cfg(not(any(unix, target_os = "wasi")))]
-    let r: std::io::Result<()> = Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no symlinks here"));
+    let r: std::io::Result<()> = Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "no symlinks here",
+    ));
     r.map_err(|e| format!("symlink {}: {}", link.display(), e))
 }
 
@@ -76,7 +90,13 @@ pub struct Installed {
 }
 
 pub fn list_installed() -> Vec<Installed> {
-    let mut v: Vec<Installed> = fs::read_dir(db_dir()).map(|rd| rd.filter_map(|e| e.ok()).filter_map(|e| load(&e.file_name().to_string_lossy())).collect()).unwrap_or_default();
+    let mut v: Vec<Installed> = fs::read_dir(db_dir())
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter_map(|e| load(&e.file_name().to_string_lossy()))
+                .collect()
+        })
+        .unwrap_or_default();
     v.sort_by(|a, b| a.manifest.name.cmp(&b.manifest.name));
     v
 }
@@ -88,17 +108,48 @@ pub fn load(name: &str) -> Option<Installed> {
     let d = db_dir().join(name);
     let info = fs::read_to_string(d.join("info")).ok()?;
     let manifest = Manifest::parse(&info).ok()?;
-    let files = fs::read_to_string(d.join("files")).ok()?.lines().filter_map(|l| FileRec::parse(l).ok()).collect();
-    let find = |k: &str| manifest.extra.iter().find(|(a, _)| a == k).map(|(_, v)| v.clone());
-    Some(Installed { package_id: find("package-id").unwrap_or_default(), signer: find("signer"), manifest, files })
+    let files = fs::read_to_string(d.join("files"))
+        .ok()?
+        .lines()
+        .filter_map(|l| FileRec::parse(l).ok())
+        .collect();
+    let find = |k: &str| {
+        manifest
+            .extra
+            .iter()
+            .find(|(a, _)| a == k)
+            .map(|(_, v)| v.clone())
+    };
+    Some(Installed {
+        package_id: find("package-id").unwrap_or_default(),
+        signer: find("signer"),
+        manifest,
+        files,
+    })
 }
 
 fn config_require_sig() -> bool {
-    fs::read_to_string(on_root("etc/mxa/mxa.conf")).map(|t| t.lines().any(|l| l.split_once('=').map(|(k, v)| k.trim() == "require-signature" && v.trim() == "true").unwrap_or(false))).unwrap_or(false)
+    fs::read_to_string(on_root("etc/mxa/mxa.conf"))
+        .map(|t| {
+            t.lines().any(|l| {
+                l.split_once('=')
+                    .map(|(k, v)| k.trim() == "require-signature" && v.trim() == "true")
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false)
 }
 
 pub fn trusted_keys() -> Vec<String> {
-    fs::read_dir(trusted_dir()).map(|rd| rd.filter_map(|e| e.ok()).filter_map(|e| fs::read_to_string(e.path()).ok()).map(|s| s.trim().to_lowercase()).filter(|s| unhex(s).map(|b| b.len() == 32).unwrap_or(false)).collect()).unwrap_or_default()
+    fs::read_dir(trusted_dir())
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter_map(|e| fs::read_to_string(e.path()).ok())
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| unhex(s).map(|b| b.len() == 32).unwrap_or(false))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub struct Opts {
@@ -110,26 +161,45 @@ pub struct Opts {
 pub fn preflight(bytes: &[u8], pkg: &Package, opts: &Opts) -> Result<Option<String>> {
     let m = &pkg.manifest;
     if m.arch != "any" && m.arch != host_arch() {
-        return Err(format!("{}: built for {}, this system is {}", m.name, m.arch, host_arch()));
+        return Err(format!(
+            "{}: built for {}, this system is {}",
+            m.name,
+            m.arch,
+            host_arch()
+        ));
     }
     if m.abi > ABI {
-        return Err(format!("{}: needs MavexOS ABI {} but this system provides {}", m.name, m.abi, ABI));
+        return Err(format!(
+            "{}: needs MavexOS ABI {} but this system provides {}",
+            m.name, m.abi, ABI
+        ));
     }
     let signer = match &opts.sig_text {
         Some(t) => {
             let k = crate::verify_sig(bytes, t)?;
             if !trusted_keys().contains(&k) {
-                return Err(format!("signed by untrusted key {} (add it with `mpkg trust`)", k));
+                return Err(format!(
+                    "signed by untrusted key {} (add it with `mpkg trust`)",
+                    k
+                ));
             }
             Some(k)
         }
-        None if config_require_sig() => return Err("a trusted signature is required (/etc/mxa/mxa.conf: require-signature = true)".into()),
+        None if config_require_sig() => {
+            return Err(
+                "a trusted signature is required (/etc/mxa/mxa.conf: require-signature = true)"
+                    .into(),
+            )
+        }
         None => None,
     };
     let db = list_installed();
     let others: Vec<&Installed> = db.iter().filter(|i| i.manifest.name != m.name).collect();
     for d in &m.depends {
-        if !others.iter().any(|i| (i.manifest.name == d.name && d.satisfied_by(&i.manifest.version)) || (d.op.is_none() && i.manifest.provides.contains(&d.name))) {
+        if !others.iter().any(|i| {
+            (i.manifest.name == d.name && d.satisfied_by(&i.manifest.version))
+                || (d.op.is_none() && i.manifest.provides.contains(&d.name))
+        }) {
             return Err(format!("{}: missing dependency {}", m.name, d.show()));
         }
     }
@@ -137,12 +207,26 @@ pub fn preflight(bytes: &[u8], pkg: &Package, opts: &Opts) -> Result<Option<Stri
         if f.kind == 'd' {
             continue;
         }
-        if let Some(o) = others.iter().find(|i| i.files.iter().any(|g| g.path == f.path && g.kind != 'd')) {
+        if let Some(o) = others
+            .iter()
+            .find(|i| i.files.iter().any(|g| g.path == f.path && g.kind != 'd'))
+        {
             if !opts.force {
-                return Err(format!("{} is already owned by package {}", f.path, o.manifest.name));
+                return Err(format!(
+                    "{} is already owned by package {}",
+                    f.path, o.manifest.name
+                ));
             }
-        } else if !opts.force && !db.iter().any(|i| i.manifest.name == m.name && i.files.iter().any(|g| g.path == f.path)) && fs::symlink_metadata(on_root(&f.path)).is_ok() {
-            return Err(format!("/{} exists and belongs to no package (use --force)", f.path));
+        } else if !opts.force
+            && !db
+                .iter()
+                .any(|i| i.manifest.name == m.name && i.files.iter().any(|g| g.path == f.path))
+            && fs::symlink_metadata(on_root(&f.path)).is_ok()
+        {
+            return Err(format!(
+                "/{} exists and belongs to no package (use --force)",
+                f.path
+            ));
         }
     }
     Ok(signer)
@@ -158,7 +242,8 @@ pub fn install(bytes: &[u8], opts: &Opts) -> Result<String> {
         let dest = on_root(&e.path);
         match e.kind {
             Kind::Dir => {
-                fs::create_dir_all(&dest).map_err(|x| format!("mkdir {}: {}", dest.display(), x))?;
+                fs::create_dir_all(&dest)
+                    .map_err(|x| format!("mkdir {}: {}", dest.display(), x))?;
                 set_mode(&dest, f.mode)?;
             }
             Kind::File => {
@@ -166,7 +251,8 @@ pub fn install(bytes: &[u8], opts: &Opts) -> Result<String> {
                     fs::create_dir_all(p).map_err(|x| format!("mkdir {}: {}", p.display(), x))?;
                 }
                 let _ = fs::remove_file(&dest);
-                fs::write(&dest, &e.data).map_err(|x| format!("write {}: {}", dest.display(), x))?;
+                fs::write(&dest, &e.data)
+                    .map_err(|x| format!("write {}: {}", dest.display(), x))?;
                 set_mode(&dest, f.mode)?;
             }
             Kind::Symlink => {
@@ -180,7 +266,11 @@ pub fn install(bytes: &[u8], opts: &Opts) -> Result<String> {
     }
     // upgrade: drop old files that the new version no longer ships
     if let Some(o) = &old {
-        for f in o.files.iter().filter(|f| f.kind != 'd' && !pkg.files.iter().any(|g| g.path == f.path)) {
+        for f in o
+            .files
+            .iter()
+            .filter(|f| f.kind != 'd' && !pkg.files.iter().any(|g| g.path == f.path))
+        {
             let _ = fs::remove_file(on_root(&f.path));
         }
         remove_empty_dirs(&o.files);
@@ -196,11 +286,20 @@ pub fn install(bytes: &[u8], opts: &Opts) -> Result<String> {
     fs::write(d.join("info"), info).map_err(|x| x.to_string())?;
     let table: String = pkg.files.iter().map(|f| f.line() + "\n").collect();
     fs::write(d.join("files"), table).map_err(|x| x.to_string())?;
-    Ok(format!("{} {}{}", m.name, m.version, if old.is_some() { " (upgraded)" } else { "" }))
+    Ok(format!(
+        "{} {}{}",
+        m.name,
+        m.version,
+        if old.is_some() { " (upgraded)" } else { "" }
+    ))
 }
 
 fn remove_empty_dirs(files: &[FileRec]) {
-    let mut dirs: Vec<&str> = files.iter().filter(|f| f.kind == 'd').map(|f| f.path.as_str()).collect();
+    let mut dirs: Vec<&str> = files
+        .iter()
+        .filter(|f| f.kind == 'd')
+        .map(|f| f.path.as_str())
+        .collect();
     dirs.sort_by_key(|d| std::cmp::Reverse(d.len()));
     for d in dirs {
         let _ = fs::remove_dir(on_root(d)); // fails (and is kept) when not empty
@@ -222,7 +321,7 @@ pub fn remove(name: &str, force: bool) -> Result<(usize, Vec<String>)> {
     let (mut gone, mut kept) = (0, Vec::new());
     for f in pk.files.iter().filter(|f| f.kind != 'd') {
         let p = on_root(&f.path);
-        if !matches!(fs::symlink_metadata(&p), Ok(_)) {
+        if !fs::symlink_metadata(&p).is_ok() {
             continue;
         }
         if file_ok(&p, f) || force {
@@ -240,8 +339,12 @@ pub fn remove(name: &str, force: bool) -> Result<(usize, Vec<String>)> {
 
 fn file_ok(p: &Path, f: &FileRec) -> bool {
     match f.kind {
-        'l' => fs::read_link(p).map(|t| blake3_hex(t.to_string_lossy().as_bytes()) == f.hash).unwrap_or(false),
-        _ => fs::read(p).map(|d| blake3_hex(&d) == f.hash).unwrap_or(false),
+        'l' => fs::read_link(p)
+            .map(|t| blake3_hex(t.to_string_lossy().as_bytes()) == f.hash)
+            .unwrap_or(false),
+        _ => fs::read(p)
+            .map(|d| blake3_hex(&d) == f.hash)
+            .unwrap_or(false),
     }
 }
 

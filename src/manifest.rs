@@ -30,13 +30,19 @@ impl Dep {
                 if n.is_empty() || v.is_empty() {
                     return Err(format!("bad dependency '{}'", s));
                 }
-                return Ok(Dep { name: n.into(), op: Some((op.into(), v.into())) });
+                return Ok(Dep {
+                    name: n.into(),
+                    op: Some((op.into(), v.into())),
+                });
             }
         }
         if s.is_empty() || s.contains(char::is_whitespace) {
             return Err(format!("bad dependency '{}'", s));
         }
-        Ok(Dep { name: s.into(), op: None })
+        Ok(Dep {
+            name: s.into(),
+            op: None,
+        })
     }
     pub fn satisfied_by(&self, version: &str) -> bool {
         match &self.op {
@@ -64,10 +70,18 @@ impl Dep {
 /// Dotted-version comparison: split on non-alphanumerics; numeric segments compare numerically and sort
 /// after text segments, missing segments count as 0.
 pub fn vercmp(a: &str, b: &str) -> Ordering {
-    let seg = |s: &str| -> Vec<String> { s.split(|c: char| !c.is_ascii_alphanumeric()).filter(|x| !x.is_empty()).map(String::from).collect() };
+    let seg = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|x| !x.is_empty())
+            .map(String::from)
+            .collect()
+    };
     let (a, b) = (seg(a), seg(b));
     for i in 0..a.len().max(b.len()) {
-        let (x, y) = (a.get(i).map(|s| s.as_str()).unwrap_or("0"), b.get(i).map(|s| s.as_str()).unwrap_or("0"));
+        let (x, y) = (
+            a.get(i).map(|s| s.as_str()).unwrap_or("0"),
+            b.get(i).map(|s| s.as_str()).unwrap_or("0"),
+        );
         let o = match (x.parse::<u64>(), y.parse::<u64>()) {
             (Ok(p), Ok(q)) => p.cmp(&q),
             (Ok(_), Err(_)) => Ordering::Greater,
@@ -84,11 +98,15 @@ pub fn vercmp(a: &str, b: &str) -> Ordering {
 pub fn valid_name(n: &str) -> bool {
     let mut cs = n.chars();
     matches!(cs.next(), Some(c) if c.is_ascii_lowercase() || c.is_ascii_digit())
-        && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+._-".contains(c))
+        && n.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+._-".contains(c))
 }
 
 fn list(v: &str) -> Vec<String> {
-    v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+    v.split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 impl Manifest {
@@ -101,17 +119,29 @@ impl Manifest {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let (k, v) = line.split_once('=').ok_or_else(|| format!("manifest line {}: expected key = value", i + 1))?;
+            let (k, v) = line
+                .split_once('=')
+                .ok_or_else(|| format!("manifest line {}: expected key = value", i + 1))?;
             let (k, v) = (k.trim(), v.trim());
             match k {
                 "format" => format = Some(v.to_string()),
                 "name" => m.name = v.into(),
                 "version" => m.version = v.into(),
                 "arch" => m.arch = v.into(),
-                "abi" => abi = Some(v.parse::<u32>().map_err(|_| "abi must be an integer".to_string())?),
+                "abi" => {
+                    abi = Some(
+                        v.parse::<u32>()
+                            .map_err(|_| "abi must be an integer".to_string())?,
+                    )
+                }
                 "description" => m.description = v.into(),
                 "license" => m.license = v.into(),
-                "depends" => m.depends = list(v).iter().map(|d| Dep::parse(d)).collect::<Result<_, _>>()?,
+                "depends" => {
+                    m.depends = list(v)
+                        .iter()
+                        .map(|d| Dep::parse(d))
+                        .collect::<Result<_, _>>()?
+                }
                 "provides" => m.provides = list(v),
                 "perms" => m.perms = list(v),
                 _ => m.extra.push((k.into(), v.into())),
@@ -128,13 +158,19 @@ impl Manifest {
             return Err("manifest needs a version without spaces".into());
         }
         if !["wasm32", "wasm64", "any"].contains(&m.arch.as_str()) {
-            return Err(format!("arch must be wasm32, wasm64 or any (got '{}')", m.arch));
+            return Err(format!(
+                "arch must be wasm32, wasm64 or any (got '{}')",
+                m.arch
+            ));
         }
         Ok(m)
     }
 
     pub fn to_text(&self) -> String {
-        let mut s = format!("format = 1\nname = {}\nversion = {}\narch = {}\nabi = {}\n", self.name, self.version, self.arch, self.abi);
+        let mut s = format!(
+            "format = 1\nname = {}\nversion = {}\narch = {}\nabi = {}\n",
+            self.name, self.version, self.arch, self.abi
+        );
         if !self.description.is_empty() {
             s += &format!("description = {}\n", self.description);
         }
@@ -142,7 +178,14 @@ impl Manifest {
             s += &format!("license = {}\n", self.license);
         }
         if !self.depends.is_empty() {
-            s += &format!("depends = {}\n", self.depends.iter().map(Dep::show).collect::<Vec<_>>().join(", "));
+            s += &format!(
+                "depends = {}\n",
+                self.depends
+                    .iter()
+                    .map(Dep::show)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
         }
         if !self.provides.is_empty() {
             s += &format!("provides = {}\n", self.provides.join(", "));

@@ -16,14 +16,34 @@ pub fn get(url: &str) -> Result<Vec<u8>> {
 fn http(url: &str) -> Result<Vec<u8>> {
     #[link(wasm_import_module = "mavex")]
     unsafe extern "C" {
-        fn fetch_open(mp: *const u8, mn: usize, up: *const u8, un: usize, hp: *const u8, hn: usize, bp: *const u8, bn: usize) -> i32;
+        fn fetch_open(
+            mp: *const u8,
+            mn: usize,
+            up: *const u8,
+            un: usize,
+            hp: *const u8,
+            hn: usize,
+            bp: *const u8,
+            bn: usize,
+        ) -> i32;
         fn fetch_wait(id: i32) -> i32;
         fn fetch_info(id: i32, out: *mut u32) -> i32;
         fn fetch_read(id: i32, which: i32, off: usize, ptr: *mut u8, len: usize) -> i32;
         fn fetch_close(id: i32) -> i32;
     }
     let m = "GET";
-    let id = unsafe { fetch_open(m.as_ptr(), m.len(), url.as_ptr(), url.len(), std::ptr::null(), 0, std::ptr::null(), 0) };
+    let id = unsafe {
+        fetch_open(
+            m.as_ptr(),
+            m.len(),
+            url.as_ptr(),
+            url.len(),
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+        )
+    };
     unsafe { fetch_wait(id) };
     let mut info = [0u32; 5];
     unsafe { fetch_info(id, info.as_mut_ptr()) };
@@ -31,7 +51,8 @@ fn http(url: &str) -> Result<Vec<u8>> {
         let mut buf = vec![0u8; n as usize];
         let mut off = 0;
         while off < buf.len() {
-            let got = unsafe { fetch_read(id, which, off, buf.as_mut_ptr().add(off), buf.len() - off) };
+            let got =
+                unsafe { fetch_read(id, which, off, buf.as_mut_ptr().add(off), buf.len() - off) };
             if got <= 0 {
                 break;
             }
@@ -43,7 +64,11 @@ fn http(url: &str) -> Result<Vec<u8>> {
     if info[1] != 0 {
         let note = String::from_utf8_lossy(&read(2, info[4])).into_owned();
         unsafe { fetch_close(id) };
-        return Err(if info[1] == 2 { note } else { format!("could not reach {}: {}", url, note) });
+        return Err(if info[1] == 2 {
+            note
+        } else {
+            format!("could not reach {}: {}", url, note)
+        });
     }
     let body = read(0, info[2]);
     unsafe { fetch_close(id) };
@@ -55,10 +80,17 @@ fn http(url: &str) -> Result<Vec<u8>> {
 
 #[cfg(not(target_os = "wasi"))]
 fn http(url: &str) -> Result<Vec<u8>> {
-    let o = std::process::Command::new("curl").args(["-fsSL", url]).output().map_err(|e| format!("curl: {}", e))?;
+    let o = std::process::Command::new("curl")
+        .args(["-fsSL", url])
+        .output()
+        .map_err(|e| format!("curl: {}", e))?;
     if o.status.success() {
         Ok(o.stdout)
     } else {
-        Err(format!("{}: {}", url, String::from_utf8_lossy(&o.stderr).trim()))
+        Err(format!(
+            "{}: {}",
+            url,
+            String::from_utf8_lossy(&o.stderr).trim()
+        ))
     }
 }

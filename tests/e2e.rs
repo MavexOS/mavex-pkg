@@ -6,9 +6,21 @@ fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_mavex-pkg")
 }
 
-fn run(root: &PathBuf, tool: &str, args: &[&str]) -> (bool, String) {
-    let o = Command::new(bin()).arg(tool).args(args).env("MXA_ROOT", root).output().unwrap();
-    (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+fn run(root: &std::path::Path, tool: &str, args: &[&str]) -> (bool, String) {
+    let o = Command::new(bin())
+        .arg(tool)
+        .args(args)
+        .env("MXA_ROOT", root)
+        .output()
+        .unwrap();
+    (
+        o.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 fn tmp(name: &str) -> PathBuf {
@@ -18,14 +30,30 @@ fn tmp(name: &str) -> PathBuf {
     p
 }
 
-fn make_pkg(dir: &PathBuf, name: &str, ver: &str, deps: &str, file: &str, body: &str) -> String {
+fn make_pkg(
+    dir: &std::path::Path,
+    name: &str,
+    ver: &str,
+    deps: &str,
+    file: &str,
+    body: &str,
+) -> String {
     let src = dir.join(format!("src-{}-{}", name, ver));
     fs::create_dir_all(src.join("usr/bin")).unwrap();
     fs::write(src.join(".MXAINFO"), format!("format = 1\nname = {name}\nversion = {ver}\narch = wasm32\nabi = 1\ndescription = test pkg\ndepends = {deps}\nperms = network\n")).unwrap();
     fs::create_dir_all(src.join(file).parent().unwrap()).unwrap();
     fs::write(src.join(file), body).unwrap();
     let out = dir.join(format!("{name}-{ver}-wasm32.mxa"));
-    let o = Command::new(bin()).args(["mxa", "pack", src.to_str().unwrap(), "-o", out.to_str().unwrap()]).output().unwrap();
+    let o = Command::new(bin())
+        .args([
+            "mxa",
+            "pack",
+            src.to_str().unwrap(),
+            "-o",
+            out.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     out.to_string_lossy().into_owned()
 }
@@ -41,7 +69,10 @@ fn pack_install_upgrade_remove() {
     let (ok, out) = run(&root, "mpkg", &["install", &b]);
     assert!(!ok && out.contains("missing dependency"), "{out}");
     assert!(run(&root, "mpkg", &["install", &a1]).0);
-    assert_eq!(fs::read_to_string(root.join("usr/bin/hello")).unwrap(), "v1");
+    assert_eq!(
+        fs::read_to_string(root.join("usr/bin/hello")).unwrap(),
+        "v1"
+    );
     assert!(run(&root, "mpkg", &["install", &b]).0);
     assert!(run(&root, "mpkg", &["check"]).0);
     // cannot remove a required package
@@ -67,7 +98,14 @@ fn rejects_tampering_conflicts_and_wrong_arch() {
     let d = tmp("bad");
     let root = d.join("root");
     fs::create_dir_all(root.join("usr/bin")).unwrap();
-    let p = make_pkg(&d, "tool", "1.0", "", "usr/bin/tool", "payload-payload-payload");
+    let p = make_pkg(
+        &d,
+        "tool",
+        "1.0",
+        "",
+        "usr/bin/tool",
+        "payload-payload-payload",
+    );
     // untracked file in the way
     fs::write(root.join("usr/bin/tool"), "mine").unwrap();
     let (ok, out) = run(&root, "mpkg", &["install", &p]);
@@ -78,9 +116,21 @@ fn rejects_tampering_conflicts_and_wrong_arch() {
     let n = bytes.len();
     bytes[n / 2] ^= 0xff;
     fs::write(d.join("corrupt.mxa"), &bytes).unwrap();
-    assert!(!run(&root, "mxa", &["verify", d.join("corrupt.mxa").to_str().unwrap()]).0);
+    assert!(
+        !run(
+            &root,
+            "mxa",
+            &["verify", d.join("corrupt.mxa").to_str().unwrap()]
+        )
+        .0
+    );
     // wrong arch
-    let o = Command::new(bin()).args(["mpkg", "install", &p]).env("MXA_ROOT", d.join("root2")).env("MXA_ARCH", "wasm64").output().unwrap();
+    let o = Command::new(bin())
+        .args(["mpkg", "install", &p])
+        .env("MXA_ROOT", d.join("root2"))
+        .env("MXA_ARCH", "wasm64")
+        .output()
+        .unwrap();
     assert!(String::from_utf8_lossy(&o.stderr).contains("built for wasm32"));
 }
 
@@ -91,8 +141,16 @@ fn signatures() {
     fs::create_dir_all(&root).unwrap();
     let p = make_pkg(&d, "signed", "1.0", "", "usr/bin/s", "x");
     let k = d.join("dev");
-    assert!(Command::new(bin()).args(["mxa", "keygen", k.to_str().unwrap()]).status().unwrap().success());
-    assert!(Command::new(bin()).args(["mxa", "sign", &p, "--key", &format!("{}.key", k.display())]).status().unwrap().success());
+    assert!(Command::new(bin())
+        .args(["mxa", "keygen", k.to_str().unwrap()])
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(bin())
+        .args(["mxa", "sign", &p, "--key", &format!("{}.key", k.display())])
+        .status()
+        .unwrap()
+        .success());
     // require signature + untrusted key -> refused
     fs::create_dir_all(root.join("etc/mxa")).unwrap();
     fs::write(root.join("etc/mxa/mxa.conf"), "require-signature = true\n").unwrap();
@@ -115,7 +173,10 @@ fn signatures() {
 fn recipe_build() {
     let d = tmp("msr");
     fs::write(d.join("hello.msr"), "name = hello\nversion = 2.0\narch = any\ndescription = from recipe\nbuild = echo built\ninstall = mkdir -p \"$PKGDIR/usr/bin\" && echo hi > \"$PKGDIR/usr/bin/hello\" && chmod 755 \"$PKGDIR/usr/bin/hello\"\n").unwrap();
-    let o = Command::new(bin()).args(["mxa", "build", d.join("hello.msr").to_str().unwrap()]).output().unwrap();
+    let o = Command::new(bin())
+        .args(["mxa", "build", d.join("hello.msr").to_str().unwrap()])
+        .output()
+        .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let out = d.join("hello-2.0-any.mxa");
     assert!(out.exists());
@@ -146,22 +207,37 @@ fn repository_index_update_search_install_upgrade() {
     // no repos configured yet
     let (ok, out) = run(&root, "mpkg", &["update"]);
     assert!(!ok && out.contains("no repositories configured"), "{out}");
-    fs::write(root.join("etc/mxa/repos.list"), format!("# test\nmain = file://{}\n", repo.display())).unwrap();
+    fs::write(
+        root.join("etc/mxa/repos.list"),
+        format!("# test\nmain = file://{}\n", repo.display()),
+    )
+    .unwrap();
     let (ok, out) = run(&root, "mpkg", &["update"]);
-    assert!(ok && out.contains("main: 2 packages (unsigned index)"), "{out}");
+    assert!(
+        ok && out.contains("main: 2 packages (unsigned index)"),
+        "{out}"
+    );
     let (_, out) = run(&root, "mpkg", &["search", "app"]);
     assert!(out.contains("app 1.0 (main)"), "{out}");
     // installing by name pulls the dependency first
     let (ok, out) = run(&root, "mpkg", &["install", "app"]);
-    assert!(ok && out.contains("will install: libfoo-1.0 app-1.0"), "{out}");
+    assert!(
+        ok && out.contains("will install: libfoo-1.0 app-1.0"),
+        "{out}"
+    );
     assert!(root.join("usr/lib/libfoo").exists() && root.join("usr/bin/app").exists());
     // publish a newer app, update, upgrade
     mk("app", "1.2", "libfoo >= 1.0", "usr/bin/app");
     index(&[]);
     assert!(run(&root, "mpkg", &["update"]).0);
     let (ok, out) = run(&root, "mpkg", &["upgrade"]);
-    assert!(ok && out.contains("app 1.0 -> 1.2") && out.contains("1 package(s) upgraded"), "{out}");
-    assert!(run(&root, "mpkg", &["info", "app"]).1.contains("version = 1.2"));
+    assert!(
+        ok && out.contains("app 1.0 -> 1.2") && out.contains("1 package(s) upgraded"),
+        "{out}"
+    );
+    assert!(run(&root, "mpkg", &["info", "app"])
+        .1
+        .contains("version = 1.2"));
     // a package tampered with after indexing must be refused
     mk("evil", "1.0", "", "usr/bin/evil");
     index(&[]);
@@ -171,14 +247,31 @@ fn repository_index_update_search_install_upgrade() {
     b[n - 3] ^= 1;
     fs::write(repo.join("evil-1.0-wasm32.mxa"), b).unwrap();
     let (ok, out) = run(&root, "mpkg", &["install", "evil"]);
-    assert!(!ok && out.contains("does not match the index hash"), "{out}");
+    assert!(
+        !ok && out.contains("does not match the index hash"),
+        "{out}"
+    );
     // unknown package
     let (ok, out) = run(&root, "mpkg", &["install", "nosuch"]);
     assert!(!ok && out.contains("no package provides"), "{out}");
     // a signed index must be verified: untrusted key refused, trusted accepted
     let k = d.join("repokey");
-    assert!(Command::new(bin()).args(["mxa", "keygen", k.to_str().unwrap()]).status().unwrap().success());
-    assert!(Command::new(bin()).args(["mxa", "sign", repo.join("index.json").to_str().unwrap(), "--key", &format!("{}.key", k.display())]).status().unwrap().success());
+    assert!(Command::new(bin())
+        .args(["mxa", "keygen", k.to_str().unwrap()])
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(bin())
+        .args([
+            "mxa",
+            "sign",
+            repo.join("index.json").to_str().unwrap(),
+            "--key",
+            &format!("{}.key", k.display())
+        ])
+        .status()
+        .unwrap()
+        .success());
     let (ok, out) = run(&root, "mpkg", &["update"]);
     assert!(!ok && out.contains("untrusted key"), "{out}");
     assert!(run(&root, "mpkg", &["trust", &format!("{}.pub", k.display())]).0);
@@ -192,15 +285,30 @@ fn help_and_version_flags() {
         for flag in ["--help", "-h"] {
             let o = Command::new(bin()).args([tool, flag]).output().unwrap();
             let out = String::from_utf8_lossy(&o.stdout);
-            assert!(o.status.success() && out.contains(&format!("Usage: {tool} <command>")) && out.contains("--version"), "{tool} {flag}: {out}");
+            assert!(
+                o.status.success()
+                    && out.contains(&format!("Usage: {tool} <command>"))
+                    && out.contains("--version"),
+                "{tool} {flag}: {out}"
+            );
         }
         for flag in ["--version", "-v"] {
             let o = Command::new(bin()).args([tool, flag]).output().unwrap();
             let out = String::from_utf8_lossy(&o.stdout);
-            assert!(o.status.success() && out.starts_with(&format!("{tool} (mavex-pkg ")) && out.lines().count() == 1, "{tool} {flag}: {out}");
+            assert!(
+                o.status.success()
+                    && out.starts_with(&format!("{tool} (mavex-pkg "))
+                    && out.lines().count() == 1,
+                "{tool} {flag}: {out}"
+            );
         }
         // a command followed by -h shows help too, and an unknown command points at --help
-        assert!(Command::new(bin()).args([tool, "list", "-h"]).output().unwrap().status.success());
+        assert!(Command::new(bin())
+            .args([tool, "list", "-h"])
+            .output()
+            .unwrap()
+            .status
+            .success());
         let o = Command::new(bin()).args([tool, "bogus"]).output().unwrap();
         assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("--help"));
     }

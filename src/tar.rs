@@ -46,13 +46,21 @@ fn split_path(path: &str) -> io::Result<(&str, &str)> {
 
 pub fn write_entry(out: &mut Vec<u8>, e: &Entry) -> io::Result<()> {
     let mut h = [0u8; 512];
-    let path = if e.kind == Kind::Dir && !e.path.ends_with('/') { format!("{}/", e.path) } else { e.path.clone() };
+    let path = if e.kind == Kind::Dir && !e.path.ends_with('/') {
+        format!("{}/", e.path)
+    } else {
+        e.path.clone()
+    };
     let (prefix, name) = split_path(&path)?;
     put(&mut h[0..100], name.as_bytes());
     octal(&mut h[100..108], (e.mode & 0o7777) as u64);
     octal(&mut h[108..116], 0);
     octal(&mut h[116..124], 0);
-    let size = if e.kind == Kind::File { e.data.len() as u64 } else { 0 };
+    let size = if e.kind == Kind::File {
+        e.data.len() as u64
+    } else {
+        0
+    };
     octal(&mut h[124..136], size);
     octal(&mut h[136..148], 0);
     h[148..156].copy_from_slice(b"        ");
@@ -77,17 +85,21 @@ pub fn write_entry(out: &mut Vec<u8>, e: &Entry) -> io::Result<()> {
     if e.kind == Kind::File {
         out.extend_from_slice(&e.data);
         let pad = (512 - e.data.len() % 512) % 512;
-        out.extend(std::iter::repeat(0u8).take(pad));
+        out.extend(std::iter::repeat_n(0u8, pad));
     }
     Ok(())
 }
 
 pub fn finish(out: &mut Vec<u8>) {
-    out.extend(std::iter::repeat(0u8).take(1024));
+    out.extend(std::iter::repeat_n(0u8, 1024));
 }
 
 fn parse_octal(b: &[u8]) -> io::Result<u64> {
-    let s: String = b.iter().take_while(|c| **c != 0).map(|c| *c as char).collect();
+    let s: String = b
+        .iter()
+        .take_while(|c| **c != 0)
+        .map(|c| *c as char)
+        .collect();
     let s = s.trim();
     if s.is_empty() {
         return Ok(0);
@@ -114,7 +126,11 @@ pub fn read_all(data: &[u8]) -> io::Result<Vec<Entry>> {
         let want = parse_octal(&h[148..156])? as u32;
         let mut sum = 0u32;
         for (i, b) in h.iter().enumerate() {
-            sum += if (148..156).contains(&i) { 32 } else { *b as u32 };
+            sum += if (148..156).contains(&i) {
+                32
+            } else {
+                *b as u32
+            };
         }
         if sum != want {
             return Err(bad("tar header checksum mismatch"));
@@ -123,7 +139,10 @@ pub fn read_all(data: &[u8]) -> io::Result<Vec<Entry>> {
         let mode = parse_octal(&h[100..108])? as u32;
         let flag = h[156];
         let body_at = pos + 512;
-        let end = body_at.checked_add(size).filter(|e| *e <= data.len()).ok_or_else(|| bad("truncated tar"))?;
+        let end = body_at
+            .checked_add(size)
+            .filter(|e| *e <= data.len())
+            .ok_or_else(|| bad("truncated tar"))?;
         let body = &data[body_at..end];
         pos = body_at + size.div_ceil(512) * 512;
         match flag {
@@ -145,7 +164,11 @@ pub fn read_all(data: &[u8]) -> io::Result<Vec<Entry>> {
                 let mut path = long_name.take().unwrap_or_else(|| {
                     let p = cstr(&h[345..500]);
                     let n = cstr(&h[0..100]);
-                    if &h[257..262] == b"ustar" && !p.is_empty() { format!("{}/{}", p, n) } else { n }
+                    if &h[257..262] == b"ustar" && !p.is_empty() {
+                        format!("{}/{}", p, n)
+                    } else {
+                        n
+                    }
                 });
                 let link = long_link.take().unwrap_or_else(|| cstr(&h[157..257]));
                 let (kind, payload) = match flag {
@@ -158,7 +181,12 @@ pub fn read_all(data: &[u8]) -> io::Result<Vec<Entry>> {
                 while path.ends_with('/') && path.len() > 1 {
                     path.pop();
                 }
-                out.push(Entry { path, kind, mode, data: payload });
+                out.push(Entry {
+                    path,
+                    kind,
+                    mode,
+                    data: payload,
+                });
             }
         }
     }
