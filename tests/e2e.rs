@@ -313,3 +313,88 @@ fn help_and_version_flags() {
         assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("--help"));
     }
 }
+
+/// The http(s) path of `mpkg update/install` against a real local web server (native builds fetch with `curl`).
+#[test]
+fn repository_over_http() {
+    if Command::new("python3").arg("--version").output().is_err()
+        || Command::new("curl").arg("--version").output().is_err()
+    {
+        eprintln!("skipped: needs python3 and curl");
+        return;
+    }
+    let d = tmp("http");
+    let root = d.join("root");
+    let repo = d.join("repo");
+    fs::create_dir_all(root.join("etc/mxa")).unwrap();
+    fs::create_dir_all(&repo).unwrap();
+    let p = make_pkg(&d, "webpkg", "1.0", "", "usr/bin/webpkg", "web-ok");
+    fs::copy(&p, repo.join("webpkg-1.0-wasm32.mxa")).unwrap();
+    assert!(Command::new(bin())
+        .args(["mxa", "index", repo.to_str().unwrap()])
+        .status()
+        .unwrap()
+        .success());
+    // find a free port, then serve the repo directory
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut srv = Command::new("python3")
+        .args([
+            "-m",
+            "http.server",
+            &port.to_string(),
+            "--bind",
+            "127.0.0.1",
+            "--directory",
+            repo.to_str().unwrap(),
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    for _ in 0..50 {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    fs::write(
+        root.join("etc/mxa/repos.list"),
+        format!("web = http://127.0.0.1:{port}\n"),
+    )
+    .unwrap();
+    let (ok1, out1) = run(&root, "mpkg", &["update"]); // index.json.sig is a 404 here: must count as "unsigned", not fail
+    let (ok2, out2) = run(&root, "mpkg", &["install", "webpkg"]);
+    let (ok3, out3) = run(
+        &root,
+        "mpkg",
+        &[
+            "install",
+            &format!("http://127.0.0.1:{port}/webpkg-1.0-wasm32.mxa"),
+        ],
+    );
+    let (ok4, out4) = run(
+        &root,
+        "mpkg",
+        &["install", &format!("http://127.0.0.1:{port}/missing.mxa")],
+    );
+    let _ = srv.kill();
+    let _ = srv.wait();
+    assert!(
+        ok1 && out1.contains("web: 1 packages (unsigned index)"),
+        "{out1}"
+    );
+    assert!(
+        ok2 && out2.contains("will install: webpkg-1.0") && out2.contains("[unsigned] from web"),
+        "{out2}"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("usr/bin/webpkg")).unwrap(),
+        "web-ok"
+    );
+    assert!(ok3 && out3.contains("installed webpkg 1.0"), "{out3}");
+    assert!(!ok4 && out4.contains("404"), "{out4}");
+}
