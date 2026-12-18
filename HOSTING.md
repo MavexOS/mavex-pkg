@@ -27,3 +27,10 @@ sudo mpkg update && mpkg search <term> && sudo mpkg install <name>
 Re-run `mxa index` whenever you add or replace a package: the index records each file's BLAKE3 hash and
 `mpkg` refuses any download that does not match it. Keep `require-signature = true` in `/etc/mxa/mxa.conf`
 if you only want signed packages installed.
+
+## Suites (stable / testing / unstable)
+The official repo at `https://mavexos.github.io/repo/` follows Debian's idea without any extra tooling: every suite
+is its own self-contained folder (`stable/`, `testing/`, `unstable/`) holding that suite's `.mxa` files and its
+`index.json`. Point `repos.list` at the suite you want (`https://mavexos.github.io/repo/stable`). To promote a
+package, copy its `.mxa` (and `.sig`) into the next suite's folder and re-run `mxa index <folder>`; because each
+file is identified by its BLAKE3 hash, the same package is byte-identical in every suite it appears in.
